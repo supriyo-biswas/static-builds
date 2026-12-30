@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-VERSION=2.56.1
+VERSION=2.98.0
 CURL_VERSION=8.24.0
 
 build_task() {
@@ -67,17 +67,16 @@ build_task() {
         --without-tcltk \
         --with-curl
 
-    make NO_PERL=1 RUNTIME_PREFIX=1 -j4 install
+    # configure sets absolute paths, which RUNTIME_PREFIX cannot relocate
+    make NO_PERL=1 RUNTIME_PREFIX=1 \
+        gitexecdir=libexec/git-core \
+        template_dir=share/git-core/templates \
+        -j4 install
 
     if ldd "$PREFIX/bin/git"; then
         echo "git is not statically linked"
         exit 1
     fi
-
-    nulls=''
-    for _ in $(seq 1 $((${#PREFIX} + 1))); do
-        nulls="$nulls\\x00"
-    done
 
     # shellcheck disable=SC1091
     . /work/common/functions.sh
@@ -86,10 +85,6 @@ build_task() {
     find "$PREFIX/bin" "$PREFIX/libexec" -type f -exec file --mime-type {} + | \
         awk '$2 == "application/x-executable" { print substr($1,0,length($1)-1); }' | \
         xargs -r strip
-
-    find "$PREFIX/bin" "$PREFIX/libexec" -type f -exec file --mime-type {} + | \
-        awk '$2 == "application/x-executable" { print substr($1,0,length($1)-1); }' | \
-        xargs -r sed -ri "s:$PREFIX/([a-z/-]+):\1$nulls:g"
 
     tar --numeric-owner -C "$PREFIX" -czf "$output_file" .
 }
