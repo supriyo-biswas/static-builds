@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-VERSION=9.12
+VERSION=9.13
 
 build_task() {
     output_file="/releases/gnu-coreutils-$VERSION-linux-$(uname -m).tar.gz"
@@ -59,7 +59,7 @@ sanity_check() {
     head -n 1 /tmp/ls_results.txt | grep -E "^total [0-9]+"
     tail -n 1 /tmp/ls_results.txt | grep -E "^lrwxrwxrwx 1 root root .* yes -> coreutils"
 
-    [[ "$(echo -n 'the quick brown fox jumps over the lazy dog' | sha256sum)" == \
+    [[ "$(echo -n 'the quick brown fox jumps over the lazy dog' | "$install_dir/bin/sha256sum")" == \
         "05c6e08f1d9fdafa03147fcb8f82f124c76d2f70e3d989dc8aadb5e7d7450bec  -" ]]
 }
 
