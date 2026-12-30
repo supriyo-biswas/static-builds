@@ -1,5 +1,5 @@
 diff --git a/Makefile.in b/Makefile.in
-index ba17a79..b8f8b47 100644
+index 81593f2..060f9ca 100644
 --- a/Makefile.in
 +++ b/Makefile.in
 @@ -36,14 +36,6 @@ SK_STANDALONE=@SK_STANDALONE@
@@ -18,80 +18,82 @@ index ba17a79..b8f8b47 100644
  	-D_PATH_PRIVSEP_CHROOT_DIR=\"$(PRIVSEP_PATH)\"
  
 @@ -110,7 +102,7 @@ LIBSSH_OBJS=${LIBOPENSSH_OBJS} \
- 	kexgexc.o kexgexs.o \
+ 	kexgexc.o kexgexs.o kexmlkem768ecdh.o \
  	kexsntrup761x25519.o kexmlkem768x25519.o sntrup761.o kexgen.o \
  	sftp-realpath.o platform-pledge.o platform-tracing.o platform-misc.o \
 -	sshbuf-io.o misc-agent.o ssherr-libcrypto.o
 +	sshbuf-io.o misc-agent.o ssherr-libcrypto.o pathnames.o
  
- P11OBJS= ssh-pkcs11-client.o
- 
+ CRYPTO_OBJS=sntrup761.o ed25519.o libcrux-mlkem-mldsa.o
+ CRYPTO_PIC_OBJS=$(CRYPTO_OBJS:.o=.lo)
 diff --git a/pathnames.c b/pathnames.c
 new file mode 100644
-index 0000000..2c4868e
+index 0000000..64eefbc
 --- /dev/null
 +++ b/pathnames.c
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
++#include <limits.h>
 +#include <stdio.h>
-+#include <string.h>
-+#include <libgen.h>
-+#include <linux/limits.h>
-+#include <unistd.h>
 +#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
 +
 +#include "pathnames.h"
 +
-+char *resolve_system_path(char *path)
++/*
++ * Resolve a path relative to the installation directory, which is the parent
++ * of the directory containing the running executable.
++ *
++ * The _PATH_* macros expand to calls to this function and their users treat
++ * the result as a constant that is never freed, so each distinct path is
++ * resolved once and the same string is returned from then on. Callers must
++ * not modify or free it. "path" must be a string literal.
++ */
++char *
++resolve_system_path(const char *path)
 +{
-+    static char base_dir[PATH_MAX] = {0};
-+    int len = -1;
++	static struct resolved {
++		struct resolved *next;
++		const char *path;
++		char full[];
++	} *cache;
++	struct resolved *r;
++	char base[PATH_MAX], *slash;
++	size_t size;
++	ssize_t len;
++	int i;
 +
-+    if (strlen(base_dir) == 0)
-+    {
-+        len = readlink("/proc/self/exe", base_dir, sizeof(base_dir) - 1);
-+        if (len == -1)
-+        {
-+            goto fail;
-+        }
++	for (r = cache; r != NULL; r = r->next) {
++		if (strcmp(r->path, path) == 0)
++			return r->full;
++	}
 +
-+        int scount = 0;
-+        while (len >= 0)
-+        {
-+            if (base_dir[len] == '/')
-+            {
-+                scount++;
-+                if (scount == 2)
-+                {
-+                    base_dir[len] = '\0';
-+                    break;
-+                }
-+            }
-+            len--;
-+        }
++	if ((len = readlink("/proc/self/exe", base, sizeof(base) - 1)) == -1)
++		goto fail;
++	base[len] = '\0';
 +
-+        if (scount < 2)
-+        {
-+            goto fail;
-+        }
-+    }
++	/* Strip the executable name and the directory containing it */
++	for (i = 0; i < 2; i++) {
++		if ((slash = strrchr(base, '/')) == NULL)
++			goto fail;
++		*slash = '\0';
++	}
 +
-+    char *new_path = malloc(strlen(path) + len + 2);
-+    if (!new_path) {
-+        goto fail;
-+    }
-+
-+    strcpy(new_path, base_dir);
-+    strcat(new_path, "/");
-+    strcat(new_path, path);
-+    return new_path;
++	size = strlen(base) + 1 + strlen(path) + 1;
++	if ((r = malloc(sizeof(*r) + size)) == NULL)
++		goto fail;
++	snprintf(r->full, size, "%s/%s", base, path);
++	r->path = path;
++	r->next = cache;
++	cache = r;
++	return r->full;
 +
 +fail:
-+    fprintf(stderr, "error resolving path: %s\n", path);
-+    exit(1);
-+    return NULL;
++	fprintf(stderr, "error resolving path: %s\n", path);
++	exit(1);
 +}
 diff --git a/pathnames.h b/pathnames.h
-index 0dcc495..d0ab1d2 100644
+index 1dea98a..db8b1d6 100644
 --- a/pathnames.h
 +++ b/pathnames.h
 @@ -12,6 +12,11 @@
@@ -101,12 +103,12 @@ index 0dcc495..d0ab1d2 100644
 +#ifndef PATHNAMES_H
 +#define PATHNAMES_H
 +
-+char* resolve_system_path (char*);
++char *resolve_system_path(const char *);
 +
  #define ETCDIR				"/etc"
  
  #ifndef SSHDIR
-@@ -42,15 +47,15 @@
+@@ -44,15 +49,15 @@
  #define _PATH_DH_MODULI			SSHDIR "/moduli"
  
  #ifndef _PATH_SSH_PROGRAM
@@ -125,7 +127,7 @@ index 0dcc495..d0ab1d2 100644
  #endif
  
  /*
-@@ -132,22 +137,22 @@
+@@ -140,22 +145,22 @@
   * Default location of askpass
   */
  #ifndef _PATH_SSH_ASKPASS_DEFAULT
@@ -152,26 +154,26 @@ index 0dcc495..d0ab1d2 100644
  #endif
  
  /* xauth for X11 forwarding */
-@@ -167,7 +172,7 @@
+@@ -175,7 +180,7 @@
  
  /* for sftp */
  #ifndef _PATH_SFTP_SERVER
 -#define _PATH_SFTP_SERVER		"/usr/libexec/sftp-server"
 +#define _PATH_SFTP_SERVER		resolve_system_path("libexec/sftp-server")
  #endif
- 
- /* chroot directory for unprivileged user when UsePrivilegeSeparation=yes */
-@@ -188,3 +193,5 @@
+ #ifndef _PATH_LS
+ #define _PATH_LS			"ls"
+@@ -195,3 +200,5 @@
  #ifndef ASKPASS_PROGRAM
  #define ASKPASS_PROGRAM         "/usr/lib/ssh/ssh-askpass"
  #endif /* ASKPASS_PROGRAM */
 +
 +#endif
 diff --git a/scp.c b/scp.c
-index c5f573c..041f2b6 100644
+index f47f01c..119005c 100644
 --- a/scp.c
 +++ b/scp.c
-@@ -157,7 +157,7 @@ int throughlocal = 1;
+@@ -164,7 +164,7 @@ int throughlocal = 1;
  int sshport = -1;
  
  /* This is the program to execute for the secure connection. ("ssh" or -S) */
@@ -180,7 +182,7 @@ index c5f573c..041f2b6 100644
  
  /* This is used to store the pid of ssh_program */
  pid_t do_cmd_pid = -1;
-@@ -477,6 +477,7 @@ main(int argc, char **argv)
+@@ -483,6 +483,7 @@ main(int argc, char **argv)
  	argv = newargv;
  
  	__progname = ssh_get_progname(argv[0]);

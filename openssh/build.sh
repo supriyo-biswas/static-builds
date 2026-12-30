@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-VERSION=10.6p2
+VERSION=10.7p2
 
 build_task() {
     output_file="/releases/openssh-$VERSION-linux-$(uname -m).tar.gz"
@@ -22,7 +22,9 @@ build_task() {
         makedepend \
         patch
 
-    tar -xf "/work/downloads/openssh-$VERSION.tar.gz"
+    # The top-level directory in the tarball does not always match $VERSION
+    mkdir "/openssh-$VERSION"
+    tar -xf "/work/downloads/openssh-$VERSION.tar.gz" -C "/openssh-$VERSION" --strip-components=1
     cd "/openssh-$VERSION"
 
     patch -p1 < /work/openssh/patch.diff
@@ -54,7 +56,9 @@ build_task() {
         exit 1
     fi
 
-    rm "$PREFIX/libexec/sftp-server" "$PREFIX/libexec/sshd-session" "$PREFIX/libexec/sshd-auth"
+    # ssh-pkcs11-helper cannot load provider libraries in a static build
+    rm "$PREFIX/libexec/sftp-server" "$PREFIX/libexec/sshd-session" "$PREFIX/libexec/sshd-auth" \
+        "$PREFIX/libexec/ssh-pkcs11-helper"
     find "$PREFIX/bin" "$PREFIX/libexec" -type f -exec strip {} +
 
     tar --numeric-owner -C "$PREFIX" -czf "$output_file" bin libexec
@@ -65,6 +69,8 @@ sanity_check() {
     ssh="$install_dir/bin/ssh"
     ssh_keyscan="$install_dir/bin/ssh-keyscan"
     ssh_keygen="$install_dir/bin/ssh-keygen"
+    ssh_agent="$install_dir/bin/ssh-agent"
+    ssh_add="$install_dir/bin/ssh-add"
     sftp="$install_dir/bin/sftp"
     scp="$install_dir/bin/scp"
 
@@ -104,6 +110,23 @@ sanity_check() {
         echo "ssh failed to connect to localhost"
         exit 1
     fi
+
+    # Delete the private key once it is loaded, so that only the agent can sign
+    "$ssh_keygen" -q -t ed25519 -f /tmp/agent_key -N ""
+    cat /tmp/agent_key.pub >> ~/.ssh/authorized_keys
+    eval "$("$ssh_agent" -s)"
+    if ! "$ssh_add" /tmp/agent_key; then
+        echo "ssh-add failed to add a key to ssh-agent"
+        exit 1
+    fi
+
+    rm /tmp/agent_key
+    if ! (timeout 5 "$ssh" -o IdentitiesOnly=yes -i /tmp/agent_key.pub root@localhost uptime | grep -q "load average"); then
+        echo "ssh failed to authenticate using ssh-agent"
+        exit 1
+    fi
+
+    "$ssh_agent" -k
 
     if ! (echo "get /bin/cp /tmp/cp1" | "$sftp" root@localhost); then
         echo "sftp failed to copy"
