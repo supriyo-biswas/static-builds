@@ -2,8 +2,8 @@
 
 set -euo pipefail
 
-VERSION=3.5.2
-LZ4_VERSION=1.10.0
+VERSION=3.5.3
+LZ4_VERSION=1.12.0
 XXHASH_VERSION=0.8.4
 
 build_task() {
